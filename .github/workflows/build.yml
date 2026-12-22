@@ -1,4 +1,5 @@
 name: Build APK
+
 on:
   push:
   workflow_dispatch:
@@ -19,75 +20,31 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-          flutter-version: '3.41.0'
-
-      - name: Chuẩn bị cache
-        run: mkdir -p "$PUB_CACHE"
+          flutter-version: '3.24.0'
 
       - name: Tạo project tạm & copy code
         run: |
+          mkdir -p "$PUB_CACHE"
           flutter create --org com.offline.media --project-name media_converter_offline /tmp/app
           cp "$GITHUB_WORKSPACE/lib/main.dart" /tmp/app/lib/main.dart
           cp "$GITHUB_WORKSPACE/pubspec.yaml" /tmp/app/pubspec.yaml
 
-      - name: Cấu hình Android (SDK 35, minSdk 24, ProGuard đầy đủ)
+      - name: Cấu hình Android
         run: |
           cd /tmp/app
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/g' android/app/build.gradle.kts
+          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/g' android/app/build.gradle
+          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g' android/app/build.gradle.kts
+          sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g' android/app/build.gradle
+          sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 35/g' android/app/build.gradle.kts
+          sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 35/g' android/app/build.gradle
+          sed -i 's|<application|<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/><uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/><uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/><uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/><uses-permission android:name="android.permission.INTERNET"/><application|' android/app/src/main/AndroidManifest.xml
 
-          # 1. Cập nhật compileSdk, targetSdk, minSdk
-          python3 - <<'EOF'
-          import pathlib, re
-          for f in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
-              p = pathlib.Path(f)
-              if p.exists():
-                  t = p.read_text()
-                  t = re.sub(r'compileSdk\s*=\s*flutter\.compileSdkVersion', 'compileSdk = 35', t)
-                  t = re.sub(r'compileSdkVersion\s+flutter\.compileSdkVersion', 'compileSdkVersion 35', t)
-                  t = re.sub(r'targetSdk\s*=\s*flutter\.targetSdkVersion', 'targetSdk = 35', t)
-                  t = re.sub(r'targetSdkVersion\s+flutter\.targetSdkVersion', 'targetSdkVersion 35', t)
-                  t = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', t)
-                  t = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 24', t)
-                  p.write_text(t)
-          EOF
-
-          # 2. Tạo file proguard-rules.pro với đầy đủ quy tắc bảo vệ cho CẢ FFmpegKit và ONNX Runtime
-          cat > android/app/proguard-rules.pro <<'PROGUARD'
-          # Bảo vệ các lớp JNI và native của FFmpegKit
-          -keep class com.antonkarpenko.ffmpegkit.** { *; }
-          -keep class com.arthenica.ffmpegkit.** { *; }
-          -keep class org.ffmpeg.** { *; }
-          -dontwarn com.antonkarpenko.ffmpegkit.**
-          -dontwarn com.arthenica.ffmpegkit.**
-          -dontwarn org.ffmpeg.**
-
-          # Bảo vệ các lớp của ONNX Runtime (theo tài liệu chính thức)
-          -keep class ai.onnxruntime.** { *; }
-          -dontwarn ai.onnxruntime.**
-
-          # Bảo vệ các lớp đăng ký plugin của Flutter
-          -keep class io.flutter.plugin.** { *; }
-          -keep class io.flutter.embedding.** { *; }
-          PROGUARD
-
-          # 3. Tắt minify và shrinkResources cho bản release để tránh lỗi R8
-          for f in ['android/app/build.gradle.kts', 'android/app/build.gradle']; do
-              if [ -f "$f" ]; then
-                  python3 - "$f" <<'EOF'
-          import sys, pathlib, re
-          p = pathlib.Path(sys.argv[1])
-          t = p.read_text()
-          if 'isMinifyEnabled' not in t and 'minifyEnabled' not in t:
-              t = t.replace('buildTypes {', 'buildTypes {\n        release {\n            isMinifyEnabled = false\n            isShrinkResources = false\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"\n        }')
-          p.write_text(t)
-          EOF
-              fi
-          done
-
-      - name: Build APK (verbose)
+      - name: Build APK
         run: |
           cd /tmp/app
           flutter pub get
-          flutter build apk --release --no-shrink
+          flutter build apk --release
 
       - uses: actions/upload-artifact@v4
         with:
