@@ -1,5 +1,4 @@
 name: Build APK
-
 on:
   push:
   workflow_dispatch:
@@ -17,7 +16,6 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # Dùng Flutter 3.41.0 để tương thích với FFmpegKit mới
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
@@ -30,9 +28,11 @@ jobs:
           cp "$GITHUB_WORKSPACE/lib/main.dart" /tmp/app/lib/main.dart
           cp "$GITHUB_WORKSPACE/pubspec.yaml" /tmp/app/pubspec.yaml
 
-      - name: Cấu hình Android (SDK 35, minSdk 24, ProGuard)
+      - name: Cấu hình Android (Tắt minify, SDK 35, ProGuard)
         run: |
           cd /tmp/app
+
+          # 1. Cập nhật compileSdk, targetSdk, minSdk
           for f in android/app/build.gradle android/app/build.gradle.kts; do
             if [ -f "$f" ]; then
               sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/g' "$f"
@@ -43,9 +43,11 @@ jobs:
               sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 35/g' "$f"
             fi
           done
+
+          # 2. Thêm quyền vào AndroidManifest
           sed -i 's|<application|<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/><uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/><uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/><uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/><uses-permission android:name="android.permission.INTERNET"/><application|' android/app/src/main/AndroidManifest.xml
 
-          # Tạo file proguard-rules.pro để bảo vệ các lớp native của FFmpeg
+          # 3. Tạo file proguard-rules.pro để bảo vệ các lớp native của FFmpeg
           cat > android/app/proguard-rules.pro <<'PROGUARD'
           -keep class com.antonkarpenko.ffmpegkit.** { *; }
           -keep class com.arthenica.ffmpegkit.** { *; }
@@ -54,6 +56,20 @@ jobs:
           -dontwarn com.arthenica.ffmpegkit.**
           -dontwarn org.ffmpeg.**
           PROGUARD
+
+          # 4. Tắt minify và shrinkResources cho bản release
+          for f in android/app/build.gradle android/app/build.gradle.kts; do
+            if [ -f "$f" ]; then
+              python3 - "$f" <<'EOF'
+          import sys, pathlib, re
+          p = pathlib.Path(sys.argv[1])
+          t = p.read_text()
+          if 'isMinifyEnabled' not in t and 'minifyEnabled' not in t:
+              t = t.replace('buildTypes {', 'buildTypes {\n        release {\n            isMinifyEnabled = false\n            isShrinkResources = false\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"\n        }')
+          p.write_text(t)
+          EOF
+            fi
+          done
 
       - name: Build APK
         run: |
