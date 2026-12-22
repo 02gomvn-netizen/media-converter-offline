@@ -1,5 +1,4 @@
 name: Build APK
-
 on:
   push:
   workflow_dispatch:
@@ -22,44 +21,59 @@ jobs:
           channel: 'stable'
           flutter-version: '3.24.0'
 
-      - name: Chuẩn bị thư mục cache
+      - name: Chuẩn bị cache
         run: mkdir -p "$PUB_CACHE"
 
-      - name: Tạo dự án Flutter trong thư mục tạm và chép code
+      - name: Tạo project tạm & copy code
         run: |
           flutter create --org com.offline.media --project-name media_converter_offline /tmp/app
           cp "$GITHUB_WORKSPACE/lib/main.dart" /tmp/app/lib/main.dart
           cp "$GITHUB_WORKSPACE/pubspec.yaml" /tmp/app/pubspec.yaml
 
-      - name: Cấu hình minSdk 24 và quyền bộ nhớ
+      - name: Cấu hình Android (SDK 35, minSdk 24, ProGuard)
         run: |
           cd /tmp/app
+
+          # 1. Cập nhật compileSdk và targetSdk lên 35
           python3 - <<'EOF'
           import pathlib, re
 
-          for g in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
-              p = pathlib.Path(g)
+          for f in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
+              p = pathlib.Path(f)
               if p.exists():
                   t = p.read_text()
+                  t = re.sub(r'compileSdk\s*=\s*flutter\.compileSdkVersion', 'compileSdk = 35', t)
+                  t = re.sub(r'compileSdkVersion\s+flutter\.compileSdkVersion', 'compileSdkVersion 35', t)
+                  t = re.sub(r'targetSdk\s*=\s*flutter\.targetSdkVersion', 'targetSdk = 35', t)
+                  t = re.sub(r'targetSdkVersion\s+flutter\.targetSdkVersion', 'targetSdkVersion 35', t)
                   t = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', t)
                   t = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 24', t)
                   p.write_text(t)
-
-          m = pathlib.Path('android/app/src/main/AndroidManifest.xml')
-          s = m.read_text()
-          perms = '''    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
-              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
-              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
-              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
-              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
-              <uses-permission android:name="android.permission.INTERNET"/>
-          '''
-          if 'READ_MEDIA_VIDEO' not in s:
-              s = s.replace('<application', perms + '<application', 1)
-          m.write_text(s)
           EOF
 
-      - name: Cài dependencies và build APK
+          # 2. Tạo file proguard-rules.pro
+          cat > android/app/proguard-rules.pro <<'PROGUARD'
+          -keep class org.ffmpeg.** { *; }
+          -dontwarn com.arthenica.ffmpegkit.**
+          -keep class com.antonkarpenko.ffmpegkit.** { *; }
+          PROGUARD
+
+          # 3. Bật minify và chỉ định file proguard cho bản release
+          for f in ['android/app/build.gradle.kts', 'android/app/build.gradle']; do
+              if [ -f "$f" ]; then
+                  python3 - "$f" <<'EOF'
+          import sys, pathlib, re
+          p = pathlib.Path(sys.argv[1])
+          t = p.read_text()
+          # Thêm isMinifyEnabled true và proguardFiles nếu chưa có
+          if 'isMinifyEnabled' not in t and 'minifyEnabled' not in t:
+              t = t.replace('buildTypes {', 'buildTypes {\n        release {\n            isMinifyEnabled = true\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"\n        }')
+          p.write_text(t)
+          EOF
+              fi
+          done
+
+      - name: Build APK
         run: |
           cd /tmp/app
           flutter pub get
