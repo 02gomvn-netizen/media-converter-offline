@@ -1,4 +1,5 @@
 name: Build APK
+
 on:
   push:
   workflow_dispatch:
@@ -17,56 +18,41 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-          flutter-version: '3.50.4'
 
-      - name: Dọn dẹp cache Pub trước khi cài đặt
-        run: |
-          flutter pub cache clean
-          rm -rf ~/.pub-cache
+      - name: Tạo khung Android
+        run: flutter create --platforms=android --org com.offline.media --project-name media_converter_offline .
 
-      - name: Tạo khung Android và đồng bộ phiên bản build
+      - name: Cấu hình minSdk 24 và quyền
         run: |
-          mkdir -p /tmp/tmpl && cd /tmp/tmpl
-          flutter create --platforms=android --org com.offline.media --project-name media_converter_offline .
-          cp -r /tmp/tmpl/android "$GITHUB_WORKSPACE/"
-          cd "$GITHUB_WORKSPACE"
           python3 - <<'EOF'
           import pathlib, re
-          # Đặt Gradle wrapper 9.3.1
-          gw = pathlib.Path('android/gradle/wrapper/gradle-wrapper.properties')
-          if gw.exists():
-              t = gw.read_text()
-              t = re.sub(r'distributionUrl=.*', 'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-bin.zip', t)
-              gw.write_text(t)
-          # Đặt AGP 9.1.1 và Kotlin 2.4.10
-          for f in ['android/build.gradle.kts', 'android/build.gradle']:
-              p = pathlib.Path(f)
-              if p.exists():
-                  t = p.read_text()
-                  t = re.sub(r'com\.android\.application.*version.*', 'com.android.application version "9.1.1" apply false', t)
-                  t = re.sub(r'org\.jetbrains\.kotlin\.android.*version.*', 'org.jetbrains.kotlin.android version "2.4.10" apply false', t)
-                  p.write_text(t)
-          # minSdk 24 và compileSdk 35
-          for f in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
-              p = pathlib.Path(f)
+
+          for g in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
+              p = pathlib.Path(g)
               if p.exists():
                   t = p.read_text()
                   t = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', t)
                   t = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 24', t)
-                  t = re.sub(r'compileSdk\s*=\s*flutter\.compileSdkVersion', 'compileSdk = 35', t)
-                  t = re.sub(r'compileSdkVersion\s+flutter\.compileSdkVersion', 'compileSdkVersion 35', t)
-                  if 'versionCode' not in t:
-                      t = t.replace('defaultConfig {', 'defaultConfig {\n        versionCode 1\n        versionName "1.0"')
                   p.write_text(t)
+
+          m = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          s = m.read_text()
+          perms = '''    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
+              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+              <uses-permission android:name="android.permission.INTERNET"/>
+          '''
+          if 'READ_MEDIA_VIDEO' not in s:
+              s = s.replace('<application', perms + '<application', 1)
+          m.write_text(s)
           EOF
 
-      - name: Cài đặt dependencies (chế độ verbose để xem lỗi chi tiết)
-        run: flutter pub get --verbose
-
-      - name: Build APK
-        run: flutter build apk --release --split-per-abi --verbose
+      - run: flutter pub get
+      - run: flutter build apk --release
 
       - uses: actions/upload-artifact@v4
         with:
           name: apk-release
-          path: build/app/outputs/flutter-apk/*.apk
+          path: build/app/outputs/flutter-apk/app-release.apk
