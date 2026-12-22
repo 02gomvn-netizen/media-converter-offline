@@ -6,6 +6,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      PUB_CACHE: ${{ github.workspace }}/.pub-cache
     steps:
       - uses: actions/checkout@v4
 
@@ -17,9 +19,16 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
+          flutter-version: '3.24.0'
+
+      - name: Cài đặt which (nếu thiếu) và tạo thư mục cache
+        run: |
+          sudo apt-get update && sudo apt-get install -y which || true
+          mkdir -p "$PUB_CACHE"
 
       - name: Tạo dự án Flutter mới trong thư mục tạm
         run: |
+          mkdir -p /tmp/app
           flutter create --org com.offline.media --project-name media_converter_offline /tmp/app
           cp "$GITHUB_WORKSPACE/lib/main.dart" /tmp/app/lib/main.dart
           cp "$GITHUB_WORKSPACE/pubspec.yaml" /tmp/app/pubspec.yaml
