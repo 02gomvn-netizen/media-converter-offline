@@ -2,19 +2,28 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
+
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           flutter-version: '3.50.4'
+
+      - name: Dọn dẹp cache Pub trước khi cài đặt
+        run: |
+          flutter pub cache clean
+          rm -rf ~/.pub-cache
+
       - name: Tạo khung Android và đồng bộ phiên bản build
         run: |
           mkdir -p /tmp/tmpl && cd /tmp/tmpl
@@ -23,13 +32,13 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           python3 - <<'EOF'
           import pathlib, re
-          # 1. Đặt Gradle wrapper 9.3.1
+          # Đặt Gradle wrapper 9.3.1
           gw = pathlib.Path('android/gradle/wrapper/gradle-wrapper.properties')
           if gw.exists():
               t = gw.read_text()
               t = re.sub(r'distributionUrl=.*', 'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-bin.zip', t)
               gw.write_text(t)
-          # 2. Đặt AGP 9.1.1 và Kotlin 2.4.10
+          # Đặt AGP 9.1.1 và Kotlin 2.4.10
           for f in ['android/build.gradle.kts', 'android/build.gradle']:
               p = pathlib.Path(f)
               if p.exists():
@@ -37,7 +46,7 @@ jobs:
                   t = re.sub(r'com\.android\.application.*version.*', 'com.android.application version "9.1.1" apply false', t)
                   t = re.sub(r'org\.jetbrains\.kotlin\.android.*version.*', 'org.jetbrains.kotlin.android version "2.4.10" apply false', t)
                   p.write_text(t)
-          # 3. minSdk 24 và compileSdk 35
+          # minSdk 24 và compileSdk 35
           for f in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
               p = pathlib.Path(f)
               if p.exists():
@@ -50,8 +59,13 @@ jobs:
                       t = t.replace('defaultConfig {', 'defaultConfig {\n        versionCode 1\n        versionName "1.0"')
                   p.write_text(t)
           EOF
-      - run: flutter pub get
-      - run: flutter build apk --release --split-per-abi --verbose
+
+      - name: Cài đặt dependencies (chế độ verbose để xem lỗi chi tiết)
+        run: flutter pub get --verbose
+
+      - name: Build APK
+        run: flutter build apk --release --split-per-abi --verbose
+
       - uses: actions/upload-artifact@v4
         with:
           name: apk-release
