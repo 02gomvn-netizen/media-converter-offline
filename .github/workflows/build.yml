@@ -1,5 +1,4 @@
 name: Build APK
-
 on:
   push:
   workflow_dispatch:
@@ -20,7 +19,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-          flutter-version: '3.41.0'
+          flutter-version: '3.24.0'
 
       - name: Tạo project tạm & copy code
         run: |
@@ -29,38 +28,22 @@ jobs:
           cp "$GITHUB_WORKSPACE/lib/main.dart" /tmp/app/lib/main.dart
           cp "$GITHUB_WORKSPACE/pubspec.yaml" /tmp/app/pubspec.yaml
 
-      - name: Cấu hình Android (Tắt minify & shrinkResources)
+      - name: Cấu hình Android (chỉ minSdk 24, compileSdk 35, quyền)
         run: |
           cd /tmp/app
-          for f in android/app/build.gradle android/app/build.gradle.kts; do
-            if [ -f "$f" ]; then
-              sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/g' "$f"
-              sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/g' "$f"
-              sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g' "$f"
-              sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g' "$f"
-              sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 35/g' "$f"
-              sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 35/g' "$f"
-            fi
-          done
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/g' android/app/build.gradle
+          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/g' android/app/build.gradle
+          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g' android/app/build.gradle
+          sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g' android/app/build.gradle
+          sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 35/g' android/app/build.gradle
+          sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 35/g' android/app/build.gradle
           sed -i 's|<application|<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/><uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/><uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/><uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/><uses-permission android:name="android.permission.INTERNET"/><application|' android/app/src/main/AndroidManifest.xml
-
-          python3 - <<'EOF'
-          import pathlib, re
-          for f in ['android/app/build.gradle', 'android/app/build.gradle.kts']:
-              p = pathlib.Path(f)
-              if p.exists():
-                  t = p.read_text()
-                  # Tắt minify và shrinkResources cho bản release
-                  if 'isMinifyEnabled' not in t and 'minifyEnabled' not in t:
-                      t = t.replace('buildTypes {', 'buildTypes {\n        release {\n            isMinifyEnabled = false\n            isShrinkResources = false\n        }')
-                  p.write_text(t)
-          EOF
 
       - name: Build APK
         run: |
           cd /tmp/app
           flutter pub get
-          flutter build apk --release --no-shrink
+          flutter build apk --release --no-tree-shake-icons
 
       - uses: actions/upload-artifact@v4
         with:
