@@ -1,366 +1,39 @@
-import 'dart:async';
-import 'dart:io';
-import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit_flutter_new.dart';
-import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
-
-void main() {
-  runApp(const App());
-}
-
-class App extends StatelessWidget {
-  const App({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Media Converter Offline',
-      theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
-      home: const Home(),
-    );
-  }
-}
-
-class Home extends StatefulWidget {
+class Home extends StatelessWidget {
   const Home({super.key});
 
   @override
-  State<Home> createState() => _HomeState();
-}
-
-class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
-  late final TabController _tab = TabController(length: 6, vsync: this);
-
-  @override
-  void dispose() {
-    _tab.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Media Converter Offline'),
-        bottom: TabBar(
-          controller: _tab,
-          isScrollable: true,
-          tabs: const [
-            Tab(text: 'Media→SRT'),
-            Tab(text: 'Dịch SRT'),
-            Tab(text: 'Media→Video'),
-            Tab(text: 'Cắt'),
-            Tab(text: 'Video→Media'),
-            Tab(text: 'Tải Model'),
+    return DefaultTabController(
+      length: 6,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Media Converter Offline'),
+          bottom: const TabBar(
+            isScrollable: true,
+            tabs: [
+              Tab(text: 'Media→SRT'),
+              Tab(text: 'Dịch SRT'),
+              Tab(text: 'Media→Video'),
+              Tab(text: 'Cắt'),
+              Tab(text: 'Video→Media'),
+              Tab(text: 'Tải Model'),
+            ],
+          ),
+        ),
+        body: const TabBarView(
+          children: [
+            MediaToSrtScreen(),
+            TranslateScreen(),
+            MediaToVideoScreen(),
+            CutScreen(),
+            VideoToMediaScreen(),
+            ModelDownloadScreen(),
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tab,
-        children: const [
-          MediaToSrtScreen(),
-          TranslateScreen(),
-          MediaToVideoScreen(),
-          CutScreen(),
-          VideoToMediaScreen(),
-          ModelDownloadScreen(),
-        ],
-      ),
     );
   }
-}
-
-// ================== TIỆN ÍCH FFMPEG ==================
-class Ffmpeg {
-  static Future<double> duration(String path) async {
-    final session = await FFprobeKit.getMediaInformation(path);
-    final info = session.getMediaInformation();
-    return double.tryParse(info?.getDuration() ?? '0') ?? 0.0;
-  }
-
-  static Future<bool> run(
-    String cmd, {
-    required void Function(String) onLog,
-    void Function(double)? onProgress,
-  }) async {
-    final completer = Completer<bool>();
-    await FFmpegKit.executeAsync(
-      cmd,
-      (session) async {
-        final rc = await session.getReturnCode();
-        final ok = ReturnCode.isSuccess(rc);
-        if (!ok) {
-          final trace = await session.getFailStackTrace();
-          onLog('❌ ${trace ?? "Lỗi không rõ"}');
-        } else {
-          onLog('✅ Hoàn tất');
-        }
-        if (!completer.isCompleted) {
-          completer.complete(ok);
-        }
-      },
-      (log) {
-        onLog(log.getMessage() ?? '');
-      },
-      (stats) {
-        final t = stats.getTime();
-        if (t != null) {
-          onProgress?.call(t / 1000.0);
-        }
-      },
-    );
-    return completer.future;
-  }
-}
-
-// ================== QUẢN LÝ MODEL ==================
-class ModelFile {
-  final String name;
-  final String url;
-  final int expectedMb;
-
-  const ModelFile(this.name, this.url, this.expectedMb);
-}
-
-class ModelStore {
-  static const whisper = ModelFile(
-    'ggml-medium.bin',
-    'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin',
-    1530,
-  );
-
-  static const nllbEnc = ModelFile(
-    'nllb_1.3b_encoder.onnx',
-    'https://huggingface.co/Xenova/nllb-200-1.3B/resolve/main/onnx/encoder_model_quantized.onnx',
-    1700,
-  );
-
-  static const nllbDec = ModelFile(
-    'nllb_1.3b_decoder.onnx',
-    'https://huggingface.co/Xenova/nllb-200-1.3B/resolve/main/onnx/decoder_model_merged_quantized.onnx',
-    1100,
-  );
-
-  static const nllbTok = ModelFile(
-    'nllb_tokenizer.json',
-    'https://huggingface.co/Xenova/nllb-200-1.3B/resolve/main/tokenizer.json',
-    1,
-  );
-
-  static const all = [whisper, nllbEnc, nllbDec, nllbTok];
-
-  static Future<Directory> modelDir() async {
-    final ext = await getExternalStorageDirectory();
-    final base = ext ?? await getApplicationDocumentsDirectory();
-    final dir = Directory(p.join(base.path, 'MediaConverterModels'));
-    if (!dir.existsSync()) {
-      dir.createSync(recursive: true);
-    }
-    return dir;
-  }
-
-  static Future<bool> isReady(ModelFile m) async {
-    final d = await modelDir();
-    final f = File(p.join(d.path, m.name));
-    return f.existsSync() && f.lengthSync() > 10000;
-  }
-}
-
-class Downloader {
-  static bool _cancel = false;
-
-  static void cancel() {
-    _cancel = true;
-  }
-
-  static Future<void> download(
-    ModelFile m, {
-    required void Function(int received, int total) onProgress,
-  }) async {
-    _cancel = false;
-    final dir = await ModelStore.modelDir();
-    final dest = File(p.join(dir.path, m.name));
-    final part = File('${dest.path}.part');
-
-    var existing = part.existsSync() ? part.lengthSync() : 0;
-    final client = HttpClient();
-    final req = await client.getUrl(Uri.parse(m.url));
-    if (existing > 0) {
-      req.headers.set(HttpHeaders.rangeHeader, 'bytes=$existing-');
-    }
-    final res = await req.close();
-
-    IOSink sink;
-    if (res.statusCode == 206 && existing > 0) {
-      sink = part.openWrite(mode: FileMode.append);
-    } else {
-      existing = 0;
-      sink = part.openWrite(mode: FileMode.write);
-    }
-
-    final total = res.contentLength > 0 ? existing + res.contentLength : 0;
-    var received = existing;
-
-    await for (final chunk in res) {
-      if (_cancel) {
-        await sink.close();
-        client.close();
-        throw Exception('Đã hủy tải');
-      }
-      sink.add(chunk);
-      received += chunk.length;
-      onProgress(received, total);
-    }
-
-    await sink.close();
-    client.close();
-    if (dest.existsSync()) {
-      dest.deleteSync();
-    }
-    part.renameSync(dest.path);
-  }
-}
-
-// ================== TAB 6: TẢI MODEL ==================
-class ModelDownloadScreen extends StatefulWidget {
-  const ModelDownloadScreen({super.key});
-
-  @override
-  State<ModelDownloadScreen> createState() => _ModelDownloadScreenState();
-}
-
-class _ModelDownloadScreenState extends State<ModelDownloadScreen> {
-  final Map<String, bool> _ready = {};
-  final Map<String, double> _progress = {};
-  final Map<String, String> _status = {};
-  String? _activeName;
-
-  @override
-  void initState() {
-    super.initState();
-    _checkAll();
-  }
-
-  Future<void> _checkAll() async {
-    for (final m in ModelStore.all) {
-      final ok = await ModelStore.isReady(m);
-      if (!mounted) return;
-      setState(() {
-        _ready[m.name] = ok;
-        if (ok) {
-          _status[m.name] = 'Đã tải - Dùng offline vĩnh viễn';
-        }
-      });
-    }
-  }
-
-  Future<void> _downloadOne(ModelFile m) async {
-    if (_activeName != null) return;
-    setState(() {
-      _activeName = m.name;
-      _progress[m.name] = 0;
-      _status[m.name] = 'Đang tải...';
-    });
-
-    try {
-      await Downloader.download(
-        m,
-        onProgress: (r, t) {
-          if (!mounted) return;
-          setState(() {
-            _progress[m.name] = t > 0 ? r / t : 0;
-            final mb = (r / 1048576).toStringAsFixed(1);
-            final tot = t > 0 ? (t / 1048576).toStringAsFixed(0) : '?';
-            _status[m.name] = 'Đang tải $mb / $tot MB';
-          });
-        },
-      );
-      if (!mounted) return;
-      setState(() {
-        _ready[m.name] = true;
-        _status[m.name] = 'Đã tải - Dùng offline vĩnh viễn';
-        _activeName = null;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _status[m.name] = 'Lỗi: $e';
-        _activeName = null;
-      });
-    }
-  }
-
-  Future<void> _downloadAll() async {
-    for (final m in ModelStore.all) {
-      if (_ready[m.name] == true) continue;
-      await _downloadOne(m);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final allReady = ModelStore.all.every((m) => _ready[m.name] == true);
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        Text(
-          allReady
-              ? '✅ Đã có đủ model. Tắt mạng vẫn dùng mãi mãi.'
-              : 'Tải 1 lần qua WiFi. Sau đó chạy offline hoàn toàn.',
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 8),
-        ElevatedButton.icon(
-          onPressed: _activeName != null || allReady ? null : _downloadAll,
-          icon: const Icon(Icons.download),
-          label: const Text('Tải tất cả model (Whisper Medium + NLLB 1.3B)'),
-        ),
-        const Divider(height: 24),
-        ...ModelStore.all.map((m) {
-          final done = _ready[m.name] == true;
-          final prog = _progress[m.name] ?? 0;
-          final st = _status[m.name] ?? 'Chưa tải (~${m.expectedMb} MB)';
-          return Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    m.name,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  Text('Dung lượng dự kiến: ~${m.expectedMb} MB'),
-                  const SizedBox(height: 6),
-                  Text(st),
-                  if (_activeName == m.name) ...[
-                    LinearProgressIndicator(value: prog),
-                    Text('${(prog * 100).toStringAsFixed(1)}%'),
-                  ],
-                  const SizedBox(height: 6),
-                  ElevatedButton(
-                    onPressed: done || _activeName != null
-                        ? null
-                        : () {
-                            _downloadOne(m);
-                          },
-                    child: Text(done ? 'Đã tải xong ✓' : 'Tải file này'),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }),
-      ],
-    );
-  }
-}
-
-// ================== TAB 1: MEDIA → SRT ==================
-class MediaToSrtScreen extends StatefulWidget {
-  const MediaToSrtScreen({super.key});
+}key});
 
   @override
   State<MediaToSrtScreen> createState() => _MediaToSrtScreenState();
