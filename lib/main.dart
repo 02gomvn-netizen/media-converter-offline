@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit_flutter_new.dart';
+import 'package:ffmpeg_kit_flutter_min_gpl/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_min_gpl/ffprobe_kit.dart';
+import 'package:ffmpeg_kit_flutter_min_gpl/return_code.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
@@ -71,7 +73,9 @@ class Ffmpeg {
       (session) async {
         final rc = await session.getReturnCode();
         final ok = ReturnCode.isSuccess(rc);
-        onLog(ok ? '✅ Hoàn tất' : '❌ ${await session.getFailStackTrace() ?? "Lỗi"}');
+        onLog(ok
+            ? '✅ Hoàn tất'
+            : '❌ ${await session.getFailStackTrace() ?? "Lỗi"}');
         if (!c.isCompleted) c.complete(ok);
       },
       (log) {
@@ -142,7 +146,9 @@ class ModelStore {
     var existing = part.existsSync() ? part.lengthSync() : 0;
     final client = HttpClient();
     final req = await client.getUrl(Uri.parse(m.url));
-    if (existing > 0) req.headers.set(HttpHeaders.rangeHeader, 'bytes=$existing-');
+    if (existing > 0) {
+      req.headers.set(HttpHeaders.rangeHeader, 'bytes=$existing-');
+    }
     final res = await req.close();
     final sink = (res.statusCode == 206 && existing > 0)
         ? part.openWrite(mode: FileMode.append)
@@ -262,7 +268,11 @@ class _ModelDownloadScreenState extends State<ModelDownloadScreen> {
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         ElevatedButton.icon(
-          onPressed: (_active != null || allReady) ? null : () { _downloadAll(); },
+          onPressed: (_active != null || allReady)
+              ? null
+              : () {
+                  _downloadAll();
+                },
           icon: const Icon(Icons.download),
           label: const Text('Tải tất cả (Whisper Medium + NLLB 1.3B)'),
         ),
@@ -276,11 +286,17 @@ class _ModelDownloadScreenState extends State<ModelDownloadScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(m.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text(m.name,
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
                   Text(st),
-                  if (_active == m.name) LinearProgressIndicator(value: prog),
+                  if (_active == m.name)
+                    LinearProgressIndicator(value: prog),
                   ElevatedButton(
-                    onPressed: (done || _active != null) ? null : () { _downloadOne(m); },
+                    onPressed: (done || _active != null)
+                        ? null
+                        : () {
+                            _downloadOne(m);
+                          },
                     child: Text(done ? 'Đã tải ✓' : 'Tải file này'),
                   ),
                 ],
@@ -309,7 +325,11 @@ class _MediaToSrtScreenState extends State<MediaToSrtScreen> {
   Future<void> _pick() async {
     final r = await FilePicker.platform.pickFiles(type: FileType.media);
     final path = r?.files.single.path;
-    if (path != null && mounted) setState(() { _src = path; });
+    if (path != null && mounted) {
+      setState(() {
+        _src = path;
+      });
+    }
   }
 
   Future<bool> _isWav16k(String path) async {
@@ -318,6 +338,541 @@ class _MediaToSrtScreenState extends State<MediaToSrtScreen> {
     for (final st in s.getMediaInformation()?.getStreams() ?? []) {
       if (st.getType() == 'audio') {
         final props = st.getAllProperties();
+        final sr = int.tryParse(props?['sample_rate']?.toString() ?? '0');
+        final ch = int.tryParse(props?['channels']?.toString() ?? '0');
+        return sr == 16000 && ch == 1;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _run() async {
+    if (_src == null) return;
+    setState(() {
+      _running = true;
+      _progress = 0;
+      _logs.clear();
+    });
+    final whisperOk = await ModelStore.isReady(ModelStore.whisper);
+    if (!whisperOk && mounted) {
+      setState(() {
+        _logs.add('⚠ Chưa có Whisper Medium ở tab Tải Model');
+      });
+    }
+    String audio = _src!;
+    if (await _isWav16k(_src!)) {
+      if (mounted) {
+        setState(() {
+          _logs.add('✓ Đã là WAV 16kHz mono, bỏ qua tách audio');
+        });
+      }
+    } else {
+      final out =
+          p.join(p.dirname(_src!), '${p.basenameWithoutExtension(_src!)}_16k.wav');
+      await Ffmpeg.run(
+        '-i "$_src" -vn -ar 16000 -ac 1 -c:a pcm_s16le "$out" -y',
+        onLog: (l) {
+          if (mounted) {
+            setState(() {
+              _logs.add(l);
+            });
+          }
+        },
+      );
+      audio = out;
+    }
+    if (!mounted) return;
+    setState(() {
+      _logs.add('🎯 Audio sẵn sàng: $audio');
+      _running = false;
+      _progress = 1;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ElevatedButton.icon(
+              onPressed: _running
+                  ? null
+                  : () {
+                      _pick();
+                    },
+              icon: const Icon(Icons.folder_open),
+              label: Text(_src == null ? 'Chọn video/audio' : p.basename(_src!)),
+            ),
+            ElevatedButton(
+              onPressed: (_running || _src == null)
+                  ? null
+                  : () {
+                      _run();
+                    },
+              child: const Text('Chuẩn bị audio 16kHz → SRT'),
+            ),
+            LinearProgressIndicator(value: _progress),
+            LogBox(_logs),
+          ],
+        ),
+      );
+}
+
+// ================== TAB 2: DỊCH SRT ==================
+class TranslateScreen extends StatefulWidget {
+  const TranslateScreen({super.key});
+  @override
+  State<TranslateScreen> createState() => _TranslateScreenState();
+}
+
+class _TranslateScreenState extends State<TranslateScreen> {
+  String? _srt;
+  int _mode = 0;
+  bool _running = false;
+  final List<String> _logs = [];
+
+  Future<void> _pick() async {
+    final r = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['srt'],
+    );
+    final path = r?.files.single.path;
+    if (path != null && mounted) {
+      setState(() {
+        _srt = path;
+      });
+    }
+  }
+
+  Future<void> _run() async {
+    if (_srt == null) return;
+    setState(() {
+      _running = true;
+      _logs.clear();
+    });
+    final ok = await ModelStore.isReady(ModelStore.nllbEnc) &&
+        await ModelStore.isReady(ModelStore.nllbDec) &&
+        await ModelStore.isReady(ModelStore.nllbTok);
+    final suffix =
+        _mode == 0 ? 'translated' : (_mode == 1 ? 'multi5' : 'bilingual.vi');
+    final out = p.join(
+        p.dirname(_srt!), '${p.basenameWithoutExtension(_srt!)}.$suffix.srt');
+    await File(_srt!).copy(out);
+    if (!mounted) return;
+    setState(() {
+      _logs.add(ok
+          ? '✓ Có đủ model NLLB 1.3B offline'
+          : '⚠ Chưa tải đủ model NLLB 1.3B');
+      _logs.add('📁 Khung SRT: $out');
+      _running = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ElevatedButton.icon(
+              onPressed: _running
+                  ? null
+                  : () {
+                      _pick();
+                    },
+              icon: const Icon(Icons.subtitles),
+              label: Text(_srt == null ? 'Chọn file SRT' : p.basename(_srt!)),
+            ),
+            SegmentedButton<int>(
+              segments: const [
+                ButtonSegment(value: 0, label: Text('1 ngôn ngữ')),
+                ButtonSegment(value: 1, label: Text('5 ngôn ngữ')),
+                ButtonSegment(value: 2, label: Text('Song ngữ Việt')),
+              ],
+              selected: {_mode},
+              onSelectionChanged: _running
+                  ? null
+                  : (s) {
+                      setState(() {
+                        _mode = s.first;
+                      });
+                    },
+            ),
+            ElevatedButton(
+              onPressed: (_running || _srt == null)
+                  ? null
+                  : () {
+                      _run();
+                    },
+              child: const Text('Dịch bằng NLLB 1.3B'),
+            ),
+            LogBox(_logs),
+          ],
+        ),
+      );
+}
+
+// ================== TAB 3: MEDIA → VIDEO ==================
+class MediaToVideoScreen extends StatefulWidget {
+  const MediaToVideoScreen({super.key});
+  @override
+  State<MediaToVideoScreen> createState() => _MediaToVideoScreenState();
+}
+
+class _MediaToVideoScreenState extends State<MediaToVideoScreen> {
+  String? _src;
+  int _height = 720;
+  bool _running = false;
+  double _progress = 0;
+  final List<String> _logs = [];
+  static const _res = [144, 240, 360, 480, 640, 720, 1080, 1440, 2160, 4320];
+
+  Future<void> _pick() async {
+    final r = await FilePicker.platform.pickFiles(type: FileType.media);
+    final path = r?.files.single.path;
+    if (path != null && mounted) {
+      setState(() {
+        _src = path;
+      });
+    }
+  }
+
+  Future<void> _run() async {
+    if (_src == null) return;
+    setState(() {
+      _running = true;
+      _progress = 0;
+      _logs.clear();
+    });
+    final dur = await Ffmpeg.duration(_src!);
+    final out = p.join(
+        p.dirname(_src!), '${p.basenameWithoutExtension(_src!)}_${_height}p.mp4');
+    await Ffmpeg.run(
+      '-i "$_src" -vf scale=-2:$_height -c:v libx264 -preset fast -crf 23 -c:a aac -b:a 128k "$out" -y',
+      onLog: (l) {
+        if (mounted) {
+          setState(() {
+            _logs.add(l);
+          });
+        }
+      },
+      onProgress: (s) {
+        if (mounted) {
+          setState(() {
+            _progress = dur > 0 ? (s / dur).clamp(0.0, 1.0) : 0.0;
+          });
+        }
+      },
+    );
+    if (mounted) {
+      setState(() {
+        _running = false;
+        _logs.add('📁 $out');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ElevatedButton.icon(
+              onPressed: _running
+                  ? null
+                  : () {
+                      _pick();
+                    },
+              icon: const Icon(Icons.folder_open),
+              label: Text(_src == null ? 'Chọn media' : p.basename(_src!)),
+            ),
+            Row(
+              children: [
+                const Text('Độ phân giải: '),
+                DropdownButton<int>(
+                  value: _height,
+                  onChanged: _running
+                      ? null
+                      : (v) {
+                          if (v != null) {
+                            setState(() {
+                              _height = v;
+                            });
+                          }
+                        },
+                  items: _res
+                      .map((r) => DropdownMenuItem(
+                            value: r,
+                            child: Text('${r}p'),
+                          ))
+                      .toList(),
+                ),
+              ],
+            ),
+            ElevatedButton(
+              onPressed: (_running || _src == null)
+                  ? null
+                  : () {
+                      _run();
+                    },
+              child: const Text('Chuyển đổi'),
+            ),
+            LinearProgressIndicator(value: _progress),
+            LogBox(_logs),
+          ],
+        ),
+      );
+}
+
+// ================== TAB 4: CẮT ==================
+class CutScreen extends StatefulWidget {
+  const CutScreen({super.key});
+  @override
+  State<CutScreen> createState() => _CutScreenState();
+}
+
+class _CutScreenState extends State<CutScreen> {
+  String? _src;
+  int _mode = 0;
+  int _parts = 3;
+  int _interval = 60;
+  bool _precise = false;
+  bool _running = false;
+  double _progress = 0;
+  final List<String> _logs = [];
+
+  Future<void> _pick() async {
+    final r = await FilePicker.platform.pickFiles(type: FileType.media);
+    final path = r?.files.single.path;
+    if (path != null && mounted) {
+      setState(() {
+        _src = path;
+      });
+    }
+  }
+
+  Future<void> _run() async {
+    if (_src == null) return;
+    setState(() {
+      _running = true;
+      _progress = 0;
+      _logs.clear();
+    });
+    final total = await Ffmpeg.duration(_src!);
+    final dir = p.dirname(_src!);
+    final base = p.basenameWithoutExtension(_src!);
+    final ext = p.extension(_src!);
+    final segs = <List<double>>[];
+    if (_mode == 0) {
+      final d = total / _parts;
+      for (var i = 0; i < _parts; i++) {
+        segs.add([i * d, d]);
+      }
+    } else {
+      for (var s = 0.0; s < total; s += _interval) {
+        segs.add([s, (s + _interval < total) ? _interval.toDouble() : total - s]);
+      }
+    }
+    for (var i = 0; i < segs.length; i++) {
+      final out =
+          p.join(dir, '${base}_part${(i + 1).toString().padLeft(2, '0')}$ext');
+      final cmd = _precise
+          ? '-i "$_src" -ss ${segs[i][0]} -t ${segs[i][1]} -c:v libx264 -preset fast -crf 23 -c:a aac "$out" -y'
+          : '-ss ${segs[i][0]} -i "$_src" -t ${segs[i][1]} -c copy "$out" -y';
+      await Ffmpeg.run(cmd, onLog: (l) {
+        if (mounted) {
+          setState(() {
+            _logs.add(l);
+          });
+        }
+      });
+      if (mounted) {
+        setState(() {
+          _progress = (i + 1) / segs.length;
+        });
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _running = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ElevatedButton.icon(
+              onPressed: _running
+                  ? null
+                  : () {
+                      _pick();
+                    },
+              icon: const Icon(Icons.folder_open),
+              label: Text(_src == null ? 'Chọn file' : p.basename(_src!)),
+            ),
+            SegmentedButton<int>(
+              segments: const [
+                ButtonSegment(value: 0, label: Text('N phần đều')),
+                ButtonSegment(value: 1, label: Text('Theo khoảng')),
+              ],
+              selected: {_mode},
+              onSelectionChanged: _running
+                  ? null
+                  : (s) {
+                      setState(() {
+                        _mode = s.first;
+                      });
+                    },
+            ),
+            if (_mode == 0)
+              Slider(
+                value: _parts.toDouble(),
+                min: 2,
+                max: 20,
+                divisions: 18,
+                label: '$_parts phần',
+                onChanged: _running
+                    ? null
+                    : (v) {
+                        setState(() {
+                          _parts = v.round();
+                        });
+                      },
+              ),
+            if (_mode == 1)
+              Slider(
+                value: _interval.toDouble(),
+                min: 10,
+                max: 600,
+                divisions: 59,
+                label: '${_interval}s',
+                onChanged: _running
+                    ? null
+                    : (v) {
+                        setState(() {
+                          _interval = v.round();
+                        });
+                      },
+              ),
+            SwitchListTile(
+              title: const Text('Cắt chính xác (chậm hơn)'),
+              value: _precise,
+              onChanged: _running
+                  ? null
+                  : (v) {
+                      setState(() {
+                        _precise = v;
+                      });
+                    },
+            ),
+            ElevatedButton(
+              onPressed: (_running || _src == null)
+                  ? null
+                  : () {
+                      _run();
+                    },
+              child: const Text('Bắt đầu cắt'),
+            ),
+            LinearProgressIndicator(value: _progress),
+            LogBox(_logs),
+          ],
+        ),
+      );
+}
+
+// ================== TAB 5: VIDEO → WAV 16kHz ==================
+class VideoToMediaScreen extends StatefulWidget {
+  const VideoToMediaScreen({super.key});
+  @override
+  State<VideoToMediaScreen> createState() => _VideoToMediaScreenState();
+}
+
+class _VideoToMediaScreenState extends State<VideoToMediaScreen> {
+  String? _src;
+  bool _running = false;
+  double _progress = 0;
+  final List<String> _logs = [];
+
+  Future<void> _pick() async {
+    final r = await FilePicker.platform.pickFiles(type: FileType.video);
+    final path = r?.files.single.path;
+    if (path != null && mounted) {
+      setState(() {
+        _src = path;
+      });
+    }
+  }
+
+  Future<void> _run() async {
+    if (_src == null) return;
+    setState(() {
+      _running = true;
+      _progress = 0;
+      _logs.clear();
+    });
+    final dur = await Ffmpeg.duration(_src!);
+    final out =
+        p.join(p.dirname(_src!), '${p.basenameWithoutExtension(_src!)}.wav');
+    await Ffmpeg.run(
+      '-i "$_src" -vn -ar 16000 -ac 1 -c:a pcm_s16le "$out" -y',
+      onLog: (l) {
+        if (mounted) {
+          setState(() {
+            _logs.add(l);
+          });
+        }
+      },
+      onProgress: (s) {
+        if (mounted) {
+          setState(() {
+            _progress = dur > 0 ? (s / dur).clamp(0.0, 1.0) : 0.0;
+          });
+        }
+      },
+    );
+    if (mounted) {
+      setState(() {
+        _running = false;
+        _logs.add('📁 $out');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ElevatedButton.icon(
+              onPressed: _running
+                  ? null
+                  : () {
+                      _pick();
+                    },
+              icon: const Icon(Icons.folder_open),
+              label: Text(_src == null ? 'Chọn video' : p.basename(_src!)),
+            ),
+            ElevatedButton(
+              onPressed: (_running || _src == null)
+                  ? null
+                  : () {
+                      _run();
+                    },
+              child: const Text('Chuyển sang WAV 16kHz'),
+            ),
+            LinearProgressIndicator(value: _progress),
+            LogBox(_logs),
+          ],
+        ),
+      );
+}tAllProperties();
         final sr = int.tryParse(props?['sample_rate']?.toString() ?? '0');
         final ch = int.tryParse(props?['channels']?.toString() ?? '0');
         return sr == 16000 && ch == 1;
