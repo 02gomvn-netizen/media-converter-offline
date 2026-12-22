@@ -1,5 +1,5 @@
 name: media_converter_offline
-description: Offline media converter + model downloader
+description: Offline media converter
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -9,7 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  ffmpeg_kit_flutter_new: 4.6.8
+  ffmpeg_kit_flutter_min_gpl: ^6.0.3
   file_picker: 8.1.2
   path: 1.9.0
   path_provider: 2.1.4
