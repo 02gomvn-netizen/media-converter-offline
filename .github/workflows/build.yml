@@ -32,12 +32,16 @@ jobs:
       - name: Cấu hình Android
         run: |
           cd /tmp/app
-          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/g' android/app/build.gradle.kts
-          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/g' android/app/build.gradle
-          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g' android/app/build.gradle.kts
-          sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g' android/app/build.gradle
-          sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 35/g' android/app/build.gradle.kts
-          sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 35/g' android/app/build.gradle
+          for f in android/app/build.gradle android/app/build.gradle.kts; do
+            if [ -f "$f" ]; then
+              sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/g' "$f"
+              sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/g' "$f"
+              sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g' "$f"
+              sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g' "$f"
+              sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 35/g' "$f"
+              sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 35/g' "$f"
+            fi
+          done
           sed -i 's|<application|<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/><uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/><uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/><uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/><uses-permission android:name="android.permission.INTERNET"/><application|' android/app/src/main/AndroidManifest.xml
 
       - name: Build APK
