@@ -1,5 +1,4 @@
 name: Build APK
-
 on:
   push:
   workflow_dispatch:
@@ -19,14 +18,17 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Tạo khung Android
-        run: flutter create --platforms=android --org com.offline.media --project-name media_converter_offline .
+      - name: Tạo dự án Flutter mới trong thư mục tạm
+        run: |
+          flutter create --org com.offline.media --project-name media_converter_offline /tmp/app
+          cp "$GITHUB_WORKSPACE/lib/main.dart" /tmp/app/lib/main.dart
+          cp "$GITHUB_WORKSPACE/pubspec.yaml" /tmp/app/pubspec.yaml
 
       - name: Cấu hình minSdk 24 và quyền
         run: |
+          cd /tmp/app
           python3 - <<'EOF'
           import pathlib, re
-
           for g in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
               p = pathlib.Path(g)
               if p.exists():
@@ -34,25 +36,27 @@ jobs:
                   t = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', t)
                   t = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 24', t)
                   p.write_text(t)
-
           m = pathlib.Path('android/app/src/main/AndroidManifest.xml')
           s = m.read_text()
           perms = '''    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
-              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
-              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
-              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
-              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
-              <uses-permission android:name="android.permission.INTERNET"/>
+                    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
+                    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+                    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+                    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+                    <uses-permission android:name="android.permission.INTERNET"/>
           '''
           if 'READ_MEDIA_VIDEO' not in s:
               s = s.replace('<application', perms + '<application', 1)
           m.write_text(s)
           EOF
 
-      - run: flutter pub get
-      - run: flutter build apk --release
+      - name: Cài đặt dependencies và build APK
+        run: |
+          cd /tmp/app
+          flutter pub get
+          flutter build apk --release
 
       - uses: actions/upload-artifact@v4
         with:
           name: apk-release
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: /tmp/app/build/app/outputs/flutter-apk/app-release.apk
