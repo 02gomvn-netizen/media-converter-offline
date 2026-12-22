@@ -17,10 +17,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      # Dùng Flutter 3.41.0 để tương thích với FFmpegKit mới
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-          flutter-version: '3.24.0'
+          flutter-version: '3.41.0'
 
       - name: Tạo project tạm & copy code
         run: |
@@ -29,7 +30,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/lib/main.dart" /tmp/app/lib/main.dart
           cp "$GITHUB_WORKSPACE/pubspec.yaml" /tmp/app/pubspec.yaml
 
-      - name: Cấu hình Android
+      - name: Cấu hình Android (SDK 35, minSdk 24, ProGuard)
         run: |
           cd /tmp/app
           for f in android/app/build.gradle android/app/build.gradle.kts; do
@@ -44,11 +45,21 @@ jobs:
           done
           sed -i 's|<application|<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/><uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/><uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/><uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/><uses-permission android:name="android.permission.INTERNET"/><application|' android/app/src/main/AndroidManifest.xml
 
+          # Tạo file proguard-rules.pro để bảo vệ các lớp native của FFmpeg
+          cat > android/app/proguard-rules.pro <<'PROGUARD'
+          -keep class com.antonkarpenko.ffmpegkit.** { *; }
+          -keep class com.arthenica.ffmpegkit.** { *; }
+          -keep class org.ffmpeg.** { *; }
+          -dontwarn com.antonkarpenko.ffmpegkit.**
+          -dontwarn com.arthenica.ffmpegkit.**
+          -dontwarn org.ffmpeg.**
+          PROGUARD
+
       - name: Build APK
         run: |
           cd /tmp/app
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release --no-shrink
 
       - uses: actions/upload-artifact@v4
         with:
