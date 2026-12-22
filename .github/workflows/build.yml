@@ -29,7 +29,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/lib/main.dart" /tmp/app/lib/main.dart
           cp "$GITHUB_WORKSPACE/pubspec.yaml" /tmp/app/pubspec.yaml
 
-      - name: Cấu hình Android và thay thế FFmpegKit
+      - name: Cấu hình Android
         run: |
           cd /tmp/app
           for f in android/app/build.gradle android/app/build.gradle.kts; do
@@ -42,10 +42,6 @@ jobs:
               sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 35/g' "$f"
             fi
           done
-
-          # Thay thế groupId của FFmpegKit bị khai tử bằng bản fork được bảo trì
-          find /tmp/app -name "*.gradle" -o -name "*.gradle.kts" | xargs -r sed -i 's/com.arthenica:ffmpeg-kit/dev.ffmpegkit-maintained:ffmpeg-kit/g'
-
           sed -i 's|<application|<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/><uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/><uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/><uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/><uses-permission android:name="android.permission.INTERNET"/><application|' android/app/src/main/AndroidManifest.xml
 
       - name: Build APK (debug)
@@ -60,7 +56,7 @@ jobs:
         if: always()
         run: |
           echo "=== DÒNG LỖI CHÍNH ==="
-          grep -n -E "Error:|error:|FAILURE:|lib/main.dart:|Exception|Target kernel|What went wrong|Execution failed" /tmp/app/build.log | head -n 60 || true
+          grep -n -E "Error:|error:|FAILURE:|lib/main.dart:|Exception|Target kernel|What went wrong|Execution failed|Could not find" /tmp/app/build.log | head -n 60 || true
           echo "=== 30 DÒNG CUỐI LOG ==="
           tail -n 30 /tmp/app/build.log || true
           echo "=== FILE APK ==="
