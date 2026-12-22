@@ -1,0 +1,78 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.4'
+
+      - name: Tạo khung Android Flutter
+        run: |
+          mkdir -p /tmp/tmpl
+          cd /tmp/tmpl
+          flutter create --platforms=android --org com.offline.media --project-name media_converter_offline .
+          cp -r /tmp/tmpl/android "$GITHUB_WORKSPACE/"
+
+      - name: Cập nhật công cụ Android và cấu hình
+        run: |
+          python3 - <<'EOF'
+          import pathlib, re
+
+          # 1. Đảm bảo minSdk = 24 và thêm versionCode
+          for g in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
+              p = pathlib.Path(g)
+              if p.exists():
+                  t = p.read_text()
+                  t = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', t)
+                  t = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 24', t)
+                  if 'versionCode' not in t:
+                      t = t.replace('defaultConfig {', 'defaultConfig {\n        versionCode 1\n        versionName "1.0"')
+                  p.write_text(t)
+
+          # 2. Thêm quyền vào AndroidManifest
+          m = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          s = m.read_text()
+          perms = '''    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
+              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+              <uses-permission android:name="android.permission.INTERNET"/>
+          '''
+          if 'READ_MEDIA_VIDEO' not in s:
+              s = s.replace('<application', perms + '<application', 1)
+          m.write_text(s)
+
+          # 3. Thiết lập phiên bản AGP và Kotlin trong file gốc
+          for gradle_file in ['android/build.gradle.kts', 'android/build.gradle']:
+              p = pathlib.Path(gradle_file)
+              if p.exists():
+                  t = p.read_text()
+                  # Cập nhật AGP lên 9.1.1 (tối thiểu cho Flutter 3.50)
+                  t = re.sub(r'com\.android\.application.*version.*', 'com.android.application version "9.1.1" apply false', t)
+                  # Cập nhật Kotlin lên 2.4.10
+                  t = re.sub(r'org\.jetbrains\.kotlin\.android.*version.*', 'org.jetbrains.kotlin.android version "2.4.10" apply false', t)
+                  p.write_text(t)
+          EOF
+
+      - run: flutter pub get
+      - run: flutter build apk --release --split-per-abi --verbose
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-release
+          path: build/app/outputs/flutter-apk/*.apk
