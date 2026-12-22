@@ -30,7 +30,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/lib/main.dart" /tmp/app/lib/main.dart
           cp "$GITHUB_WORKSPACE/pubspec.yaml" /tmp/app/pubspec.yaml
 
-      - name: Cấu hình Android (SDK 35, minSdk 24, ProGuard)
+      - name: Cấu hình Android (Tắt minify, SDK 35, ProGuard)
         run: |
           cd /tmp/app
 
@@ -53,31 +53,32 @@ jobs:
 
           # 2. Tạo file proguard-rules.pro
           cat > android/app/proguard-rules.pro <<'PROGUARD'
-          -keep class org.ffmpeg.** { *; }
-          -dontwarn com.arthenica.ffmpegkit.**
           -keep class com.antonkarpenko.ffmpegkit.** { *; }
+          -keep class com.arthenica.ffmpegkit.** { *; }
+          -dontwarn com.antonkarpenko.ffmpegkit.**
+          -dontwarn com.arthenica.ffmpegkit.**
           PROGUARD
 
-          # 3. Bật minify và chỉ định file proguard cho bản release
+          # 3. Tắt minify và shrinkResources cho bản release
           for f in ['android/app/build.gradle.kts', 'android/app/build.gradle']; do
               if [ -f "$f" ]; then
                   python3 - "$f" <<'EOF'
           import sys, pathlib, re
           p = pathlib.Path(sys.argv[1])
           t = p.read_text()
-          # Thêm isMinifyEnabled true và proguardFiles nếu chưa có
+          # Thêm cấu hình release nếu chưa có
           if 'isMinifyEnabled' not in t and 'minifyEnabled' not in t:
-              t = t.replace('buildTypes {', 'buildTypes {\n        release {\n            isMinifyEnabled = true\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"\n        }')
+              t = t.replace('buildTypes {', 'buildTypes {\n        release {\n            isMinifyEnabled = false\n            isShrinkResources = false\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"\n        }')
           p.write_text(t)
           EOF
               fi
           done
 
-      - name: Build APK
+      - name: Build APK (verbose để xem log chi tiết)
         run: |
           cd /tmp/app
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release --verbose
 
       - uses: actions/upload-artifact@v4
         with:
